@@ -3,6 +3,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -19,6 +20,8 @@ import {
   CheckCircle2,
 } from "lucide-react";
 
+import { createClient } from "@/lib/supabase/client";
+
 const authSchema = z.object({
   name: z.string().optional(),
   email: z.string().email("Please enter a valid email address."),
@@ -30,6 +33,10 @@ const authSchema = z.object({
 type AuthFormData = z.infer<typeof authSchema>;
 
 export default function AuthPage() {
+  // Hooks must be inside the component
+  const router = useRouter();
+  const supabase = createClient();
+
   const [isLogin, setIsLogin] = useState(true);
   const [role, setRole] = useState<"learner" | "instructor">("learner");
   const [showPassword, setShowPassword] = useState(false);
@@ -44,26 +51,91 @@ export default function AuthPage() {
     resolver: zodResolver(authSchema),
   });
 
+  // Supabase login and signup
   async function onSubmit(data: AuthFormData) {
     setMessage("");
 
-    if (!isLogin && !data.name?.trim()) {
-      setMessage("Please enter your full name.");
-      return;
+    try {
+      if (!isLogin && !data.name?.trim()) {
+        setMessage("Please enter your full name.");
+        return;
+      }
+
+      if (isLogin) {
+        // LOGIN
+        const { data: authData, error } =
+          await supabase.auth.signInWithPassword({
+            email: data.email,
+            password: data.password,
+          });
+
+        if (error) throw error;
+
+        if (!authData.user) {
+          throw new Error("Unable to retrieve your account.");
+        }
+
+        // Get user role from profiles table
+        const { data: profile, error: profileError } =
+          await supabase
+            .from("profiles")
+            .select("role")
+            .eq("id", authData.user.id)
+            .single();
+
+        if (profileError) throw profileError;
+
+        setMessage("Login successful! Redirecting...");
+
+        if (profile.role === "instructor") {
+          router.push("/dashboard/instructor");
+        } else {
+          router.push("/dashboard/learner");
+        }
+
+        router.refresh();
+      } else {
+        // SIGNUP
+        const { data: authData, error } =
+          await supabase.auth.signUp({
+            email: data.email,
+            password: data.password,
+            options: {
+              data: {
+                full_name: data.name?.trim(),
+                role: role,
+              },
+            },
+          });
+
+        if (error) throw error;
+
+        // Email confirmation may be required
+        if (!authData.session) {
+          setMessage(
+            "Account created successfully! Please check your email and confirm your account before logging in."
+          );
+          return;
+        }
+
+        setMessage("Account created successfully! Redirecting...");
+
+        if (role === "instructor") {
+          router.push("/dashboard/instructor");
+        } else {
+          router.push("/dashboard/learner");
+        }
+
+        router.refresh();
+      }
+    } catch (error: unknown) {
+      const errorMessage =
+        error instanceof Error
+          ? error.message
+          : "Something went wrong. Please try again.";
+
+      setMessage(errorMessage);
     }
-
-    // Supabase authentication will be connected in a later step.
-    console.log("Demo authentication form:", {
-      ...data,
-      role,
-      action: isLogin ? "login" : "signup",
-    });
-
-    setMessage(
-      isLogin
-        ? "Your login form is ready. Authentication will be connected soon."
-        : "Your registration form is ready. Account creation will be connected soon."
-    );
   }
 
   function switchMode() {
@@ -268,7 +340,10 @@ export default function AuthPage() {
             )}
 
             {/* Authentication form */}
-            <form onSubmit={handleSubmit(onSubmit)} className="mt-7 space-y-5">
+            <form
+              onSubmit={handleSubmit(onSubmit)}
+              className="mt-7 space-y-5"
+            >
               {!isLogin && (
                 <div>
                   <label
@@ -323,7 +398,7 @@ export default function AuthPage() {
                       className="text-xs font-bold text-blue-600 hover:text-blue-700"
                       onClick={() =>
                         setMessage(
-                          "Password recovery will be available after authentication is connected."
+                          "Password recovery will be configured in a later step."
                         )
                       }
                     >
@@ -344,10 +419,16 @@ export default function AuthPage() {
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-label={
+                      showPassword ? "Hide password" : "Show password"
+                    }
                     className="absolute top-1/2 right-4 -translate-y-1/2 text-slate-400 hover:text-slate-700"
                   >
-                    {showPassword ? <EyeOff size={19} /> : <Eye size={19} />}
+                    {showPassword ? (
+                      <EyeOff size={19} />
+                    ) : (
+                      <Eye size={19} />
+                    )}
                   </button>
                 </div>
 
